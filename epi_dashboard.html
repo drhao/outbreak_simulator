@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>COVID-19 疫情曲線動態回顧 (2021)</title>
+    <!-- Plotly.js -->
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 20px; background: #f5f5f7; color: #1d1d1f; }
+        .container { max-width: 1200px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 24px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+        h1 { margin-top: 0; font-weight: 600; font-size: 24px; }
+        p { color: #86868b; font-size: 14px; margin-bottom: 24px; }
+        
+        .controls { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; background: #fafafa; padding: 16px; border-radius: 8px; }
+        .date-display { font-weight: 600; font-variant-numeric: tabular-nums; width: 120px; }
+        input[type="range"] { flex: 1; cursor: pointer; }
+        
+        .charts-row { display: flex; gap: 20px; height: 350px; margin-bottom: 20px; }
+        .chart-half { flex: 1; border: 1px solid #eee; border-radius: 8px; overflow: hidden; }
+        .chart-full { height: 400px; border: 1px solid #eee; border-radius: 8px; overflow: hidden; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>COVID-19 疫情曲線動態模擬 (2021)</h1>
+    <p>模擬我們在不同時間點「當下」所能看到的疫情資訊。請拖動拉桿改變「資料截止日」。</p>
+
+    <div class="controls">
+        <label>資料截止日 (Cutoff Date):</label>
+        <span id="dateDisplay" class="date-display">2021-04-01</span>
+        <input type="range" id="dateSlider" min="0" max="0" step="1" value="0">
+        <button id="playBtn" style="padding: 6px 12px; cursor: pointer;">Play</button>
+    </div>
+
+    <div class="charts-row">
+        <div id="chartOnset" class="chart-half"></div>
+        <div id="chartConfirm" class="chart-half"></div>
+    </div>
+    
+    <div id="chartCombined" class="chart-full"></div>
+</div>
+
+<script>
+    let rawData = [];
+    let processedData = []; // { onset: Date, confirm: Date }
+    let minDate, maxDate;
+    let daysRange = 0;
+    
+    // Config
+    const startDateStr = "2021-04-01";
+    const startDate = new Date(startDateStr);
+    
+    // Colors
+    const colorOnset = '#1f77b4';
+    const colorConfirm = '#ff7f0e';
+
+    async function init() {
+        try {
+            const resp = await fetch('web_epi_data.json');
+            rawData = await resp.json();
+            
+            // Process dates
+            let maxTime = startDate.getTime();
+            processedData = rawData.map(d => {
+                const o = new Date(d.o);
+                const c = new Date(d.c);
+                if (c.getTime() > maxTime) maxTime = c.getTime();
+                return { o, c };
+            });
+            
+            // Setup Slider
+            maxDate = new Date(maxTime);
+            // Calculate days from start to max
+            daysRange = Math.ceil((maxDataTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+            
+            const slider = document.getElementById('dateSlider');
+            slider.max = daysRange;
+            slider.value = 40; // Default to ~May 10th
+            
+            slider.addEventListener('input', updateDashboard);
+            document.getElementById('playBtn').addEventListener('click', playAnimation);
+            
+            updateDashboard(); // Initial render
+            
+        } catch (e) {
+            console.error("Failed to load data", e);
+            alert("Error loading data. Make sure web_epi_data.json exists.");
+        }
+    }
+    
+    function maxDataTime() {
+        // Just find a reasonable max range, e.g. end of year or max date in data
+        return new Date("2021-08-31").getTime(); // Cap visual range to Aug for better view of the impulse
+    }
+
+    function updateDashboard() {
+        const slider = document.getElementById('dateSlider');
+        const daysOffset = parseInt(slider.value);
+        
+        const cutoffDate = new Date(startDate);
+        cutoffDate.setDate(startDate.getDate() + daysOffset);
+        
+        document.getElementById('dateDisplay').textContent = formatYMD(cutoffDate);
+        
+        // FILTER LOGIC:
+        // Identify confirmed cases known BY cutoffDate.
+        const knownCases = processedData.filter(d => d.c <= cutoffDate);
+        
+        // AGGREGATE
+        const onsetCounts = {};
+        const confirmCounts = {};
+        
+        // Define X-axis range for consistency (e.g. April 1 to Cutoff + small buffer or fixed End)
+        // Let's make X-axis dynamic but not jumping too wildly.
+        // Or fixed range April-Aug?
+        // Let's use dynamic range up to current cutoff.
+        
+        knownCases.forEach(d => {
+            const oStr = formatYMD(d.o);
+            const cStr = formatYMD(d.c);
+            onsetCounts[oStr] = (onsetCounts[oStr] || 0) + 1;
+            confirmCounts[cStr] = (confirmCounts[cStr] || 0) + 1;
+        });
+        
+        // Prepare arrays for Plotly
+        // Sort keys
+        const dates = new Set([...Object.keys(onsetCounts), ...Object.keys(confirmCounts)]);
+        const sortedDates = Array.from(dates).sort();
+        
+        const xVals = sortedDates;
+        const yOnset = sortedDates.map(d => onsetCounts[d] || 0);
+        const yConfirm = sortedDates.map(d => confirmCounts[d] || 0);
+        
+        // --- DRAW CHARTS ---
+        const layoutCommon = {
+            margin: { t: 40, b: 40, l: 40, r: 20 },
+            showlegend: false,
+            xaxis: { range: [startDateStr, '2021-07-01'] } // Fixed visual range prevents jumpiness
+        };
+        
+        // 1. Onset Histogram
+        Plotly.newPlot('chartOnset', [{
+            x: xVals, y: yOnset, type: 'bar', marker: { color: colorOnset }, name: '發病日'
+        }], {
+            ...layoutCommon, title: '發病日統計 (Onset Date)'
+        });
+        
+        // 2. Confirm Histogram
+        Plotly.newPlot('chartConfirm', [{
+            x: xVals, y: yConfirm, type: 'bar', marker: { color: colorConfirm }, name: '研判日'
+        }], {
+            ...layoutCommon, title: '研判日統計 (Confirmed Date)'
+        });
+        
+        // 3. Combined Line
+        Plotly.newPlot('chartCombined', [
+            { x: xVals, y: yOnset, type: 'scatter', mode: 'lines', line: {color: colorOnset, width: 2}, name: '發病日', fill: 'tozeroy' },
+            { x: xVals, y: yConfirm, type: 'scatter', mode: 'lines', line: {color: colorConfirm, width: 2}, name: '研判日', fill: 'tozeroy' }
+        ], {
+            ...layoutCommon, showlegend: true, 
+            title: '合併趨勢比較',
+            legend: { x: 0.01, y: 0.99 }
+        });
+    }
+
+    function playAnimation() {
+        const slider = document.getElementById('dateSlider');
+        let val = parseInt(slider.value);
+        const max = parseInt(slider.max);
+        
+        const interval = setInterval(() => {
+            if (val >= max) {
+                clearInterval(interval);
+                return;
+            }
+            val++;
+            slider.value = val;
+            updateDashboard();
+        }, 100); // 100ms per day
+    }
+
+    function formatYMD(date) {
+        return date.toISOString().split('T')[0];
+    }
+
+    // Run
+    init();
+</script>
+
+</body>
+</html>
