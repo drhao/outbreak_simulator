@@ -15,16 +15,27 @@ d3.csv("../linked_cases_2021.csv").then(data => {
     // Parse Dates
     const parseDate = d3.timeParse("%Y-%m-%d");
 
-    allData = data.map(d => ({
-        ...d,
-        onset_date: parseDate(d['發病日']),
-        diag_date: parseDate(d['個案研判日']),
-        count: 1 // Each row is one case
-    })).filter(d => d.onset_date && d.diag_date); // Filter valid dates
+    allData = data.map(d => {
+        const onset = parseDate(d['發病日']);
+        const diag = parseDate(d['個案研判日']);
+        // Shift backward 23 days
+        onset.setDate(onset.getDate() - 23);
+        diag.setDate(diag.getDate() - 23);
 
-    // Setup Date Range (Daily steps from min to max diagnosis date)
-    const minDate = d3.min(allData, d => d.diag_date);
-    const maxDate = d3.max(allData, d => d.diag_date);
+        return {
+            ...d,
+            onset_date: onset,
+            diag_date: diag,
+            count: 1 // Each row is one case
+        };
+    }).filter(d => {
+        const start = new Date(2021, 2, 1); // March 1, 2021 (Month is 0-indexed)
+        return d.onset_date && d.diag_date && (d.diag_date >= start);
+    });
+
+    // Setup Date Range (Daily steps from March 1st to December 31st, 2021)
+    const minDate = new Date(2021, 2, 1);
+    const maxDate = new Date(2021, 11, 31); // Dec 31, 2021
     dateRange = d3.timeDays(minDate, d3.timeDay.offset(maxDate, 1));
 
     // Initialize UI
@@ -91,7 +102,7 @@ function togglePlay() {
 
 function updateDashboard() {
     const cutoffDate = dateRange[currentDateIndex];
-    document.getElementById('currentDateLabel').textContent = d3.timeFormat("%Y-%m-%d")(cutoffDate);
+    document.getElementById('currentDateLabel').textContent = d3.timeFormat("%m-%d")(cutoffDate);
 
     // Filter Data: Keep cases diagnosed on or before cutoffDate
     const filteredData = allData.filter(d => d.diag_date <= cutoffDate);
@@ -109,12 +120,12 @@ function updateDashboard() {
         .sort((a, b) => a.date - b.date);
 
     // Render
-    renderHistogram('#onsetChart', onsetCounts, 'steelblue', '發病數');
-    renderHistogram('#diagChart', diagCounts, 'orange', '研判數');
-    renderCombinedLine('#combinedChart', onsetCounts, diagCounts);
+    renderHistogram('#onsetChart', onsetCounts, 'steelblue', '發病數', cutoffDate);
+    renderHistogram('#diagChart', diagCounts, 'orange', '研判數', cutoffDate);
+    renderCombinedLine('#combinedChart', onsetCounts, diagCounts, cutoffDate);
 }
 
-function renderHistogram(selector, data, color, label) {
+function renderHistogram(selector, data, color, label, cutoffDate) {
     const container = d3.select(selector);
     container.html(""); // Clear prev
 
@@ -126,39 +137,31 @@ function renderHistogram(selector, data, color, label) {
         .append("g")
         .attr("transform", `translate(${margin.left},${margin.top})`);
 
-    // X Axis
+    // X Axis: Dynamic range from start of year to current cutoff date
+    // Zoom X to fit current duration
     const x = d3.scaleTime()
-        .domain(d3.extent(dateRange)) // Fixed domain to see progression
+        .domain([dateRange[0], cutoffDate])
         .range([0, width]);
 
     svg.append("g")
         .attr("transform", `translate(0,${height})`)
-        .call(d3.axisBottom(x).ticks(5).tickFormat(d3.timeFormat("%b %Y")));
+        .call(d3.axisBottom(x).ticks(5).tickFormat(d3.timeFormat("%m-%d")));
 
-    // Y Axis (Dynamic max for better visibility or fixed? Let's use current max to zoom in)
-    // Actually for 'dynamic' feel, fixed Y might be better to see bar growth, 
-    // but COVID waves vary wildly. Let's use dynamic max of *current* view or global max?
-    // User asked for "dynamic dashboard... selecting time point... filter diagnosis date <= time".
-    // Usually epicurves maintain fixed axes to show growth relative to peak. 
-    // Let's use Global Max of the entire dataset for stability.
-
-    const globalMax = d3.max([
-        d3.max(d3.rollups(allData, v => v.length, d => d.onset_date), d => d[1]),
-        d3.max(d3.rollups(allData, v => v.length, d => d.diag_date), d => d[1])
-    ]) || 100;
+    // Y Axis: Dynamic max based on CURRENT data (Auto-zoom Y)
+    const currentMax = d3.max(data, d => d.count) || 10;
 
     const y = d3.scaleLinear()
-        .domain([0, globalMax * 1.1])
+        .domain([0, currentMax * 1.05])
         .range([height, 0]);
 
     svg.append("g")
         .call(d3.axisLeft(y));
 
     // Bars
-    // Histogram usually bins dates. We have daily counts. 
-    // If we use bar width = 1 day, it might be very thin (365 days).
-    // Let's use bar width based on chart width / days.
-    const dayWidth = width / dateRange.length;
+    // Recalculate bar width based on current time window
+    // Number of days in current window
+    const daysDiff = d3.timeDay.count(dateRange[0], cutoffDate) + 1;
+    const dayWidth = width / Math.max(1, daysDiff);
 
     svg.selectAll("rect")
         .data(data)
@@ -171,7 +174,7 @@ function renderHistogram(selector, data, color, label) {
         .attr("opacity", 0.7);
 }
 
-function renderCombinedLine(selector, onsetData, diagData) {
+function renderCombinedLine(selector, onsetData, diagData, cutoffDate) {
     const container = d3.select(selector);
     container.html("");
 
@@ -181,22 +184,24 @@ function renderCombinedLine(selector, onsetData, diagData) {
         .append("g")
         .attr("transform", `translate(${margin.left},${margin.top})`);
 
+    // X Axis: Dynamic
     const x = d3.scaleTime()
-        .domain(d3.extent(dateRange))
+        .domain([dateRange[0], cutoffDate])
         .range([0, width]);
 
-    const globalMax = d3.max([
-        d3.max(d3.rollups(allData, v => v.length, d => d.onset_date), d => d[1]),
-        d3.max(d3.rollups(allData, v => v.length, d => d.diag_date), d => d[1])
-    ]) || 100;
+    // Y Axis: Dynamic Combined Max based on displayed data
+    const currentMax = d3.max([
+        d3.max(onsetData, d => d.count),
+        d3.max(diagData, d => d.count)
+    ]) || 10;
 
     const y = d3.scaleLinear()
-        .domain([0, globalMax * 1.1])
+        .domain([0, currentMax * 1.05])
         .range([height, 0]);
 
     svg.append("g")
         .attr("transform", `translate(0,${height})`)
-        .call(d3.axisBottom(x).ticks(5).tickFormat(d3.timeFormat("%b %Y")));
+        .call(d3.axisBottom(x).ticks(5).tickFormat(d3.timeFormat("%m-%d")));
 
     svg.append("g").call(d3.axisLeft(y));
 

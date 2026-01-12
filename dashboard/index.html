@@ -1,13 +1,17 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>COVID-19 疫情動態儀表板</title>
     <link rel="stylesheet" href="style.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Noto+Sans+TC:wght@400;500;700&display=swap"
+        rel="stylesheet">
     <script src="https://d3js.org/d3.v7.min.js"></script>
 </head>
+
 <body>
     <div class="container">
         <header>
@@ -35,15 +39,15 @@
 
         <main class="charts-grid">
             <div class="chart-card">
-                <h2>發病日趨勢 (Onset Date)</h2>
+                <h2>Epi-curve (發病日) (Onset Date)</h2>
                 <div id="onsetChart" class="chart-container"></div>
             </div>
             <div class="chart-card">
-                <h2>研判日趨勢 (Diagnosis Date)</h2>
+                <h2>Epi-curve (研判日) (Diagnosis Date)</h2>
                 <div id="diagChart" class="chart-container"></div>
             </div>
             <div class="chart-card full-width">
-                <h2>綜合趨勢比較 (Combined Trends)</h2>
+                <h2>Epi-curve (綜合比較) (Combined Trends)</h2>
                 <div id="combinedChart" class="chart-container"></div>
             </div>
         </main>
@@ -51,4 +55,5 @@
 
     <script src="app.js"></script>
 </body>
+
 </html>
